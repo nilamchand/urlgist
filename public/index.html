@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>urlgist — concise gists for any URL</title>
+    <style>
+      :root {
+        --bg: #0f1115;
+        --panel: #161922;
+        --border: #262b36;
+        --text: #e6e8ee;
+        --muted: #8a94a7;
+        --accent: #7aa2f7;
+        --accent-hover: #93b5ff;
+        --error: #f87171;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        font-size: 15px;
+        line-height: 1.55;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 48px 20px 80px;
+      }
+      h1 {
+        font-size: 28px;
+        margin: 0 0 4px;
+        letter-spacing: -0.02em;
+      }
+      p.tagline {
+        color: var(--muted);
+        margin: 0 0 28px;
+      }
+      form {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 24px;
+      }
+      input[type="url"] {
+        flex: 1;
+        padding: 12px 14px;
+        font-size: 15px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--text);
+        outline: none;
+      }
+      input[type="url"]:focus {
+        border-color: var(--accent);
+      }
+      button {
+        padding: 12px 18px;
+        font-size: 15px;
+        font-weight: 500;
+        background: var(--accent);
+        color: #0b0d12;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background 0.15s;
+      }
+      button:hover:not(:disabled) { background: var(--accent-hover); }
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .result {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 20px 22px;
+        margin-top: 8px;
+      }
+      .result h2 {
+        margin: 0 0 4px;
+        font-size: 18px;
+      }
+      .meta {
+        color: var(--muted);
+        font-size: 13px;
+        margin-bottom: 14px;
+        word-break: break-all;
+      }
+      .meta a { color: var(--muted); }
+      .gist {
+        white-space: pre-wrap;
+      }
+      .gist h1, .gist h2, .gist h3 { font-size: 16px; margin: 12px 0 6px; }
+      .gist ul, .gist ol { padding-left: 22px; }
+      .gist li { margin: 4px 0; }
+      .gist p { margin: 8px 0; }
+      .gist code {
+        background: #20242f;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 13px;
+      }
+      .error {
+        background: #2a1517;
+        border: 1px solid #5a2326;
+        color: var(--error);
+        padding: 14px 16px;
+        border-radius: 8px;
+        margin-top: 8px;
+      }
+      .status {
+        color: var(--muted);
+        font-size: 14px;
+        margin-top: 8px;
+      }
+      footer {
+        margin-top: 40px;
+        font-size: 12px;
+        color: var(--muted);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>urlgist</h1>
+      <p class="tagline">Paste any URL — get a concise gist of what's on the page.</p>
+
+      <form id="gistForm">
+        <input
+          id="urlInput"
+          type="url"
+          placeholder="https://example.com/article"
+          required
+          autocomplete="off"
+          autofocus
+        />
+        <button type="submit" id="submitBtn">Gist it</button>
+      </form>
+
+      <div id="status" class="status" hidden></div>
+      <div id="output"></div>
+
+      <footer>Powered by Claude. Set <code>ANTHROPIC_API_KEY</code> before running.</footer>
+    </main>
+
+    <script>
+      const form = document.getElementById("gistForm");
+      const input = document.getElementById("urlInput");
+      const btn = document.getElementById("submitBtn");
+      const status = document.getElementById("status");
+      const output = document.getElementById("output");
+
+      function escapeHtml(s) {
+        return s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      // Tiny markdown renderer: headings, bullets, numbered lists, bold, italic, code, paragraphs.
+      function renderMarkdown(md) {
+        const lines = md.split("\n");
+        const html = [];
+        let inUl = false;
+        let inOl = false;
+        const closeLists = () => {
+          if (inUl) { html.push("</ul>"); inUl = false; }
+          if (inOl) { html.push("</ol>"); inOl = false; }
+        };
+        const inline = (s) =>
+          escapeHtml(s)
+            .replace(/`([^`]+)`/g, "<code>$1</code>")
+            .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+            .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+        for (const raw of lines) {
+          const line = raw.trimEnd();
+          if (!line.trim()) { closeLists(); continue; }
+          const h = line.match(/^(#{1,6})\s+(.*)$/);
+          const ul = line.match(/^\s*[-*]\s+(.*)$/);
+          const ol = line.match(/^\s*\d+\.\s+(.*)$/);
+          if (h) { closeLists(); html.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); continue; }
+          if (ul) {
+            if (!inUl) { closeLists(); html.push("<ul>"); inUl = true; }
+            html.push(`<li>${inline(ul[1])}</li>`);
+            continue;
+          }
+          if (ol) {
+            if (!inOl) { closeLists(); html.push("<ol>"); inOl = true; }
+            html.push(`<li>${inline(ol[1])}</li>`);
+            continue;
+          }
+          closeLists();
+          html.push(`<p>${inline(line)}</p>`);
+        }
+        closeLists();
+        return html.join("\n");
+      }
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const url = input.value.trim();
+        if (!url) return;
+
+        output.innerHTML = "";
+        status.hidden = false;
+        status.textContent = "Fetching page and asking Claude…";
+        btn.disabled = true;
+
+        try {
+          const res = await fetch("/gist", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url }),
+          });
+          const data = await res.json();
+          status.hidden = true;
+          if (!res.ok) {
+            output.innerHTML = `<div class="error">${escapeHtml(data.error || "Something went wrong.")}</div>`;
+            return;
+          }
+          const meta = data.meta || {};
+          const titleHtml = meta.title ? `<h2>${escapeHtml(meta.title)}</h2>` : "";
+          const metaBits = [meta.siteName, meta.byline].filter(Boolean).map(escapeHtml).join(" · ");
+          const linkHtml = meta.finalUrl
+            ? `<a href="${escapeHtml(meta.finalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(meta.finalUrl)}</a>`
+            : "";
+          const metaHtml = (metaBits || linkHtml)
+            ? `<div class="meta">${[metaBits, linkHtml].filter(Boolean).join("<br />")}</div>`
+            : "";
+          output.innerHTML = `
+            <div class="result">
+              ${titleHtml}
+              ${metaHtml}
+              <div class="gist">${renderMarkdown(data.gist || "")}</div>
+            </div>
+          `;
+        } catch (err) {
+          status.hidden = true;
+          output.innerHTML = `<div class="error">${escapeHtml(err.message || String(err))}</div>`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

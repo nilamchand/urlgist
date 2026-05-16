@@ -1,0 +1,23 @@
+{
+  "name": "urlgist",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsc --watch & node --watch dist/server.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.65.0",
+    "@mozilla/readability": "^0.6.0",
+    "express": "^5.1.0",
+    "jsdom": "^25.0.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/jsdom": "^21.1.7",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
